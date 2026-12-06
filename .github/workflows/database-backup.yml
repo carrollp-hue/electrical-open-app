@@ -37,28 +37,54 @@ jobs:
           export PGUSER="postgres.xwzrtbjlztdtxvwckqrl"
           export PGDATABASE="postgres"
 
-          docker run --rm \
-            -e PGPASSWORD="$SUPABASE_DB_PASSWORD" \
-            postgres:17 \
-            pg_dumpall --roles-only --no-role-passwords \
-              --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" \
-            > backup/roles.sql
+          retry_dump() {
+            local label="$1"
+            shift
+            for attempt in 1 2 3 4; do
+              if "$@"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 4 ]; then
+                echo "$label failed (attempt $attempt/4); retrying in $((attempt * 20)) seconds..."
+                sleep $((attempt * 20))
+              fi
+            done
+            echo "$label failed after 4 attempts." >&2
+            return 1
+          }
 
-          docker run --rm \
-            -e PGPASSWORD="$SUPABASE_DB_PASSWORD" \
-            -v "$PWD/backup:/backup" \
-            postgres:17 \
-            pg_dump --schema=public --no-owner --no-privileges \
-              --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" --dbname="$PGDATABASE" \
-              --file=/backup/schema.sql
+          export_roles() {
+            docker run --rm \
+              -e PGPASSWORD="$SUPABASE_DB_PASSWORD" \
+              postgres:17 \
+              pg_dumpall --roles-only --no-role-passwords \
+                --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" \
+              > backup/roles.sql
+          }
 
-          docker run --rm \
-            -e PGPASSWORD="$SUPABASE_DB_PASSWORD" \
-            -v "$PWD/backup:/backup" \
-            postgres:17 \
-            pg_dump --schema=public --data-only --no-owner --no-privileges \
-              --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" --dbname="$PGDATABASE" \
-              --file=/backup/data.sql
+          export_schema() {
+            docker run --rm \
+              -e PGPASSWORD="$SUPABASE_DB_PASSWORD" \
+              -v "$PWD/backup:/backup" \
+              postgres:17 \
+              pg_dump --schema=public --no-owner --no-privileges \
+                --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" --dbname="$PGDATABASE" \
+                --file=/backup/schema.sql
+          }
+
+          export_data() {
+            docker run --rm \
+              -e PGPASSWORD="$SUPABASE_DB_PASSWORD" \
+              -v "$PWD/backup:/backup" \
+              postgres:17 \
+              pg_dump --schema=public --data-only --no-owner --no-privileges \
+                --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" --dbname="$PGDATABASE" \
+                --file=/backup/data.sql
+          }
+
+          retry_dump "Role export" export_roles
+          retry_dump "Schema export" export_schema
+          retry_dump "Data export" export_data
 
       - name: Encrypt backup
         id: archive
